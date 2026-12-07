@@ -6,7 +6,8 @@ import socket
 
 logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
 
-from scapy.all import (  # noqa: E402
+from prettytable import PrettyTable
+from scapy.all import (
     ICMP,
     ICMPv6DestUnreach,
     ICMPv6EchoReply,
@@ -94,17 +95,21 @@ def reached_target(pkt, hop_ip):
     )
 
 
+cols = ["NUM", "IP", "TIME,ms"] + (["AS"] if opt.v else [])
+tbl = PrettyTable(cols)
+
 for hop in range(1, min(opt.n, 255) + 1):
     probe = make_probe(hop)
     ans = sr1(probe, timeout=opt.t)
     if ans is None:
-        print(f"{hop} *")
+        tbl.add_row([hop, "*", "-"] + (["-"] if opt.v else []))
         continue
 
     hop_ip = ans[IPv6].src if v6 else ans[IP].src
-    rtt = (ans.time - probe.sent_time) * 1000
-    tail = f" {lookup_asn(hop_ip)}" if opt.v else ""
-    print(f"{hop} {hop_ip} {rtt:.2f}{tail}")
+    rtt = f"{(ans.time - probe.sent_time) * 1000:.2f}"
+    tbl.add_row([hop, hop_ip, rtt] + ([lookup_asn(hop_ip)] if opt.v else []))
 
     if reached_target(ans, hop_ip):
         break
+
+print(tbl)
