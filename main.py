@@ -1,13 +1,16 @@
 import argparse
 import ipaddress
+import logging
 import re
 import socket
-from scapy.all import (
+
+logging.getLogger("scapy.runtime").setLevel(logging.ERROR)
+
+from scapy.all import (  # noqa: E402
     ICMP,
     ICMPv6DestUnreach,
     ICMPv6EchoReply,
     ICMPv6EchoRequest,
-    ICMPv6TimeExceeded,
     IP,
     IPv6,
     TCP,
@@ -37,16 +40,36 @@ def lookup_asn(addr):
         return ASN_CACHE[addr]
     if not ipaddress.ip_address(addr).is_global:
         return ASN_CACHE.setdefault(addr, "-")
-    for srv, q in [("whois.arin.net", f"n + {addr}"), ("whois.ripe.net", addr)]:
+
+    queries = [
+        ("whois.cymru.com", f" -v {addr}"),
+        ("whois.arin.net", f"n + {addr}"),
+        ("whois.ripe.net", f"-r -T route,route6 {addr}"),
+        ("whois.apnic.net", addr),
+    ]
+    for srv, q in queries:
         try:
             with socket.create_connection((srv, 43), timeout=opt.t) as sock:
+                sock.settimeout(opt.t)
                 sock.sendall((q + "\r\n").encode())
-                out = sock.recv(8192).decode(errors="ignore")
-            hit = re.search(r"\b(?:OriginAS|origin|aut-num):\s*AS?(\d+)", out, re.I)
-            if hit:
-                return ASN_CACHE.setdefault(addr, f"AS{hit.group(1)}")
+                chunks = []
+                while True:
+                    data = sock.recv(4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+            out = b"".join(chunks).decode(errors="ignore")
+            hit = re.search(
+                r"\b(?:OriginAS|origin|aut-num)\s*:\s*AS?(\d+)|\bAS(\d+)\b",
+                out,
+                re.I,
+            )
+            asn = (hit.group(1) or hit.group(2)) if hit else None
+            if asn and asn != "0":
+                return ASN_CACHE.setdefault(addr, f"AS{asn}")
         except OSError:
             continue
+
     return ASN_CACHE.setdefault(addr, "-")
 
 
